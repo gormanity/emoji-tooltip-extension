@@ -17,6 +17,11 @@ permissions:
 
 jobs:
   build-extension:
+    outputs:
+      created: ${{ steps.assets.outputs.created }}
+      chrome: ${{ steps.assets.outputs.chrome }}
+      edge: ${{ steps.assets.outputs.edge }}
+      firefox: ${{ steps.assets.outputs.firefox }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -64,6 +69,30 @@ jobs:
           cd dist/firefox
           zip -r ../../emoji-revealer-firefox-${{ steps.name.outputs.value }}.zip . \
             -x "*.map"
+
+      - name: Identify new release and hash store packages
+        id: assets
+        if: >-
+          github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+          (vars.CHROME_STORE_ENABLED == 'true' || vars.EDGE_STORE_ENABLED == 'true' || vars.FIREFOX_STORE_ENABLED == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          test "$version" = "$(node -p "require('./package.json').version")"
+          for store in chrome edge firefox; do
+            sum=$(sha256sum "emoji-revealer-$store-$GITHUB_REF_NAME.zip")
+            echo "$store=${sum%% *}" >> "$GITHUB_OUTPUT"
+          done
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME")
+          case "$status" in
+            200) echo "created=false" >> "$GITHUB_OUTPUT" ;;
+            404) echo "created=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "Release lookup failed ($status)" >&2; exit 1 ;;
+          esac
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -228,3 +257,37 @@ jobs:
             security delete-keychain "$SIGNING_DIR/signing.keychain-db"
           fi
           rm -rf "$SIGNING_DIR"
+
+  chrome:
+    needs: build-extension
+    if: needs.build-extension.outputs.created == 'true' && vars.CHROME_STORE_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/submit-extension.yml
+    with:
+      store: chrome
+      asset: emoji-revealer-chrome-${{ github.ref_name }}.zip
+      sha256: ${{ needs.build-extension.outputs.chrome }}
+
+  edge:
+    needs: build-extension
+    if: needs.build-extension.outputs.created == 'true' && vars.EDGE_STORE_ENABLED == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/submit-extension.yml
+    with:
+      store: edge
+      asset: emoji-revealer-edge-${{ github.ref_name }}.zip
+      sha256: ${{ needs.build-extension.outputs.edge }}
+
+  firefox:
+    needs: build-extension
+    if: needs.build-extension.outputs.created == 'true' && vars.FIREFOX_STORE_ENABLED == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/submit-extension.yml
+    with:
+      store: firefox
+      asset: emoji-revealer-firefox-${{ github.ref_name }}.zip
+      sha256: ${{ needs.build-extension.outputs.firefox }}
