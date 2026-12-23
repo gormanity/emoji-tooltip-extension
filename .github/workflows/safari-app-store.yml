@@ -115,12 +115,21 @@ jobs:
       - name: Export signed App Store package
         run: |
           python3 - <<'PYTHON'
-          import os, plistlib
+          import os, plistlib, re, subprocess
+          # Xcode can fail to resolve the generic Mac Installer Distribution selector.
+          team = os.environ["APPLE_TEAM_ID"]
+          identities = subprocess.check_output(["security", "find-identity", "-v"], text=True)
+          installers = re.findall(
+              r'([A-Fa-f0-9]{40}) "3rd Party Mac Developer Installer: [^"]+ \('
+              + re.escape(team) + r'\)"', identities
+          )
+          if len(installers) != 1:
+              raise SystemExit("Expected exactly one valid Mac App Store installer identity for this team")
           options = {
               "method": "app-store-connect", "destination": "export",
               "signingStyle": "manual", "teamID": os.environ["APPLE_TEAM_ID"],
               "signingCertificate": "Apple Distribution",
-              "installerSigningCertificate": "Mac Installer Distribution",
+              "installerSigningCertificate": installers[0],
               "manageAppVersionAndBuildNumber": False,
               "generateAppStoreInformation": True,
               "provisioningProfiles": {
