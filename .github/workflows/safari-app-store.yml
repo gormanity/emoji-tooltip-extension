@@ -21,7 +21,6 @@ jobs:
       SAFARI_BUNDLE_ID: com.gormanity.emoji-revealer
       SAFARI_APP_NAME: Emoji Revealer
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      SAFARI_BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -38,6 +37,8 @@ jobs:
         run: |
           version=$(node -p 'require("./package.json").version')
           echo "SAFARI_VERSION=$version" >> "$GITHUB_ENV"
+          # The initial manually signed Mac App Store build was 123.
+          echo "SAFARI_BUILD_NUMBER=$((123 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
           case "$SAFARI_MODE" in
             export) ;;
             upload|submit)
@@ -101,6 +102,7 @@ jobs:
           bash scripts/build-safari.sh
           app="$SAFARI_OUTPUT_DIR/$SAFARI_APP_NAME.xcarchive/Products/Applications/$SAFARI_APP_NAME.app"
           codesign --verify --deep --strict "$app"
+          [[ "$(plutil -extract LSApplicationCategoryType raw "$app/Contents/Info.plist")" == public.app-category.utilities ]] || { echo "Invalid Mac App Store category" >&2; exit 1; }
           for suffix in "" ".Extension"; do
             bundle="$app"
             if [[ -n "$suffix" ]]; then bundle="$app/Contents/PlugIns/$SAFARI_APP_NAME Extension.appex"; fi
