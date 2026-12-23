@@ -2,6 +2,14 @@
 name: Submit extension
 on:
   workflow_call:
+    # Each caller passes only its store's credentials. Chrome uses OIDC.
+    secrets:
+      EDGE_API_KEY:
+        required: false
+      FIREFOX_JWT_ISSUER:
+        required: false
+      FIREFOX_JWT_SECRET:
+        required: false
     inputs:
       store:
         type: string

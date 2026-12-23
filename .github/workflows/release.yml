@@ -232,6 +232,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/submit-extension.yml
+    secrets:
+      EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
     with:
       store: edge
       asset: emoji-revealer-edge-${{ github.ref_name }}.zip
@@ -243,6 +245,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/submit-extension.yml
+    secrets:
+      FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+      FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
     with:
       store: firefox
       asset: emoji-revealer-firefox-${{ github.ref_name }}.zip
