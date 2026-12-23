@@ -102,6 +102,7 @@ jobs:
           bash scripts/build-safari.sh
           app="$SAFARI_OUTPUT_DIR/$SAFARI_APP_NAME.xcarchive/Products/Applications/$SAFARI_APP_NAME.app"
           codesign --verify --deep --strict "$app"
+          [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw -expect bool "$app/Contents/Info.plist")" == false ]] || { echo "Check export compliance declaration" >&2; exit 1; }
           [[ "$(plutil -extract LSApplicationCategoryType raw "$app/Contents/Info.plist")" == public.app-category.utilities ]] || { echo "Invalid Mac App Store category" >&2; exit 1; }
           for suffix in "" ".Extension"; do
             bundle="$app"
