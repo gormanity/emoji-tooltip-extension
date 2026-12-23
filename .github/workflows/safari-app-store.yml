@@ -94,7 +94,7 @@ jobs:
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$SIGNING_DIR/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/security
+          security import "$SIGNING_DIR/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign -T /usr/bin/productbuild -T /usr/bin/productsign -T /usr/bin/security
           security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain"
           rm "$SIGNING_DIR/certificate.p12"
@@ -131,6 +131,7 @@ jobs:
           done
 
       - name: Export signed App Store package
+        timeout-minutes: 8
         run: |
           python3 - <<'PYTHON'
           import os, plistlib, re, subprocess
