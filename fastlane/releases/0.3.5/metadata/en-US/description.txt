@@ -1,0 +1,11 @@
+Hover over an emoji in Safari on your Mac to see its name. When two flags look alike or a small face is hard to make out, you can look it up right where you’re reading.
+
+Choose what appears in the tooltip
+• Show the name on its own or include the emoji alongside it.
+• Include the skin tone when an emoji has one.
+• Show Unicode code points to see which characters make up a single emoji.
+• Turn on tooltips in text fields if you want to check an emoji as you type.
+
+Open Emoji Revealer in the Safari toolbar to preview your choices or switch tooltips off.
+
+To get started, enable Emoji Revealer in Safari Settings under Extensions and allow access to the websites where you want to use it. The extension reads page text on your Mac to identify emoji. It saves your preferences and keeps page content on your device.

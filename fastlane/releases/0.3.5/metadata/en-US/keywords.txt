@@ -1,0 +1,1 @@
+unicode,tooltip,flag,skin tone,code point,symbol,character,lookup,accessibility,web extension
