@@ -8,9 +8,8 @@ verify signatures and resources. The deployment target is macOS 12 or newer.
   attach the resulting ZIP to GitHub Releases. Missing credentials or failed
   notarization fail the Safari job; there is no unsigned fallback.
 - A manual **Release** workflow run with `safari_distribution=app-store-connect`
-  exports a signed `.pkg` as a workflow artifact. Download it for manual upload
-  with Transporter and submission in App Store Connect. This job does not upload
-  to Apple or submit an app for review.
+  exports a signed installer without publishing a release or contacting App Store Connect.
+- New release tags also run the independent Mac App Store job when enabled.
 
 The existing v0.3.5 Safari download predates this workflow and is not a signed,
 notarized distribution. These changes take effect for subsequent builds.
@@ -53,6 +52,41 @@ Encode the downloaded `.provisionprofile` files as base64. Profiles must match
 the team and distribution certificate. Create an App Store Connect app record
 using the app identifier before uploading. The App Store path does not use the
 notarization API key; Apple performs its own checks on store submissions.
+
+## Automated App Store releases
+
+Configure the [signing environment](https://github.com/gormanity/emoji-tooltip-extension/settings/environments)
+with a dedicated App Store Connect team API key. Use the App Manager role for
+review submission. Store its key ID, issuer UUID and base64-encoded private
+`.p8` contents in `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_BASE64` respectively.
+Keep the key separate from notarization credentials. Complete the app record,
+agreements, privacy, export compliance and review information in App Store
+Connect. Automation does not answer legal questions.
+
+1. Test the manual export first. Download the signed package from workflow artifacts.
+2. Set the [repository variable](https://github.com/gormanity/emoji-tooltip-extension/settings/variables/actions)
+   `SAFARI_STORE_ENABLED=true` for new `vX.Y.Z` tag releases. By default the
+   workflow uploads through Fastlane, waits up to 30 minutes for Apple's
+   processing and verifies the matching macOS version and build. No review
+   request is sent in this mode.
+3. Set `SAFARI_STORE_MODE=submit` to additionally request App Review for that
+   exact build. Apple controls approval. Configure release timing in App Store
+   Connect. Use `upload` to return to upload only or disable the job by setting
+   `SAFARI_STORE_ENABLED=false`.
+
+For review mode, commit approved Fastlane metadata under
+`fastlane/releases/1.2.3/metadata/en-US/` for version 1.2.3. Use
+`release_notes.txt` for What's New and optionally `description.txt` for copy.
+Optional screenshots belong under `fastlane/releases/1.2.3/screenshots/en-US/`.
+Only supply approved assets. Missing directories skip the associated updates.
+Prepare any required fields directly in App Store Connect if omitted. See
+[Fastlane deliver](https://docs.fastlane.tools/actions/deliver/).
+
+The build number comes from the Release workflow run number. Check that it
+exceeds previous uploads before enabling. Existing GitHub releases skip the job.
+If an upload succeeds but review fails, inspect the exact build in App Store
+Connect and finish there. The workflow refuses to reuse an existing build or
+select the latest build. Run `ruby scripts/test_safari.rb` for offline checks.
 
 GitHub imports certificates into a temporary keychain on a hosted macOS runner.
 An `always()` cleanup step deletes the keychain, imported profiles, and temporary

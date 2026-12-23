@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       safari_distribution:
-        description: Safari distribution (App Store package is downloaded for manual submission)
+        description: Safari distribution (manual App Store runs only export a signed package)
         type: choice
         options: [developer-id, app-store-connect]
         default: developer-id
@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   build-extension:
+    if: inputs.safari_distribution != 'app-store-connect'
     outputs:
       created: ${{ steps.assets.outputs.created }}
       chrome: ${{ steps.assets.outputs.chrome }}
@@ -74,7 +75,7 @@ jobs:
         id: assets
         if: >-
           github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-          (vars.CHROME_STORE_ENABLED == 'true' || vars.EDGE_STORE_ENABLED == 'true' || vars.FIREFOX_STORE_ENABLED == 'true')
+          (vars.CHROME_STORE_ENABLED == 'true' || vars.EDGE_STORE_ENABLED == 'true' || vars.FIREFOX_STORE_ENABLED == 'true' || vars.SAFARI_STORE_ENABLED == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -108,9 +109,10 @@ jobs:
     runs-on: macos-15
     needs: build-extension
     timeout-minutes: 45
-    environment: ${{ inputs.safari_distribution == 'app-store-connect' && 'safari-app-store' || 'safari-developer-id' }}
+    if: github.event_name == 'push' || inputs.safari_distribution == 'developer-id'
+    environment: safari-developer-id
     env:
-      SAFARI_DISTRIBUTION: ${{ inputs.safari_distribution || 'developer-id' }}
+      SAFARI_DISTRIBUTION: developer-id
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       SAFARI_BUILD_NUMBER: ${{ github.run_number }}
     steps:
@@ -135,8 +137,6 @@ jobs:
         env:
           CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APP_PROFILE_BASE64: ${{ secrets.APPLE_APP_PROFILE_BASE64 }}
-          EXTENSION_PROFILE_BASE64: ${{ secrets.APPLE_EXTENSION_PROFILE_BASE64 }}
           NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
           NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
@@ -167,21 +167,6 @@ jobs:
               --key "$SIGNING_DIR/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID"
             rm "$SIGNING_DIR/notary.p8"
             echo 'SAFARI_SIGNING_IDENTITY=Developer ID Application' >> "$GITHUB_ENV"
-          else
-            : "${APP_PROFILE_BASE64:?Configure APPLE_APP_PROFILE_BASE64}"
-            : "${EXTENSION_PROFILE_BASE64:?Configure APPLE_EXTENSION_PROFILE_BASE64}"
-            profile_dir="$HOME/Library/MobileDevice/Provisioning Profiles"
-            mkdir -p "$profile_dir"
-            for kind in APP EXTENSION; do
-              variable="${kind}_PROFILE_BASE64"
-              printf '%s' "${!variable}" | base64 --decode > "$SIGNING_DIR/$kind.provisionprofile"
-              security cms -D -i "$SIGNING_DIR/$kind.provisionprofile" > "$SIGNING_DIR/$kind.plist"
-              uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$SIGNING_DIR/$kind.plist")
-              cp "$SIGNING_DIR/$kind.provisionprofile" "$profile_dir/$uuid.provisionprofile"
-              echo "$profile_dir/$uuid.provisionprofile" >> "$SIGNING_DIR/installed-profiles"
-              echo "SAFARI_${kind}_PROFILE=$uuid" >> "$GITHUB_ENV"
-            done
-            echo 'SAFARI_SIGNING_IDENTITY=Apple Distribution' >> "$GITHUB_ENV"
           fi
 
       - name: Archive and verify signed Safari app
@@ -204,35 +189,6 @@ jobs:
           mkdir -p "$SAFARI_OUTPUT_DIR/artifacts"
           name="${GITHUB_REF_NAME//\//-}"
           ditto -c -k --keepParent "$app" "$SAFARI_OUTPUT_DIR/artifacts/emoji-revealer-safari-$name.zip"
-
-      - name: Export App Store package for manual submission
-        if: env.SAFARI_DISTRIBUTION == 'app-store-connect'
-        run: |
-          python3 - <<'PYTHON'
-          import os, plistlib
-          options = {
-              "method": "app-store-connect", "destination": "export",
-              "signingStyle": "manual", "teamID": os.environ["APPLE_TEAM_ID"],
-              "signingCertificate": "Apple Distribution",
-              "installerSigningCertificate": "Mac Installer Distribution",
-              "manageAppVersionAndBuildNumber": False,
-              "generateAppStoreInformation": True,
-              "provisioningProfiles": {
-                  "com.gormanity.emoji-revealer": os.environ["SAFARI_APP_PROFILE"],
-                  "com.gormanity.emoji-revealer.Extension": os.environ["SAFARI_EXTENSION_PROFILE"],
-              },
-          }
-          with open(os.environ["SAFARI_OUTPUT_DIR"] + "/ExportOptions.plist", "wb") as output:
-              plistlib.dump(options, output)
-          PYTHON
-          xcodebuild -exportArchive \
-            -archivePath "$SAFARI_OUTPUT_DIR/Emoji Revealer.xcarchive" \
-            -exportOptionsPlist "$SAFARI_OUTPUT_DIR/ExportOptions.plist" \
-            -exportPath "$SAFARI_OUTPUT_DIR/artifacts"
-          shopt -s nullglob
-          packages=("$SAFARI_OUTPUT_DIR/artifacts/"*.pkg)
-          [[ ${#packages[@]} -eq 1 ]] || { echo 'Expected one signed App Store package'; exit 1; }
-          pkgutil --check-signature "${packages[0]}"
 
       - name: Save Safari package
         uses: actions/upload-artifact@v4
@@ -291,3 +247,14 @@ jobs:
       store: firefox
       asset: emoji-revealer-firefox-${{ github.ref_name }}.zip
       sha256: ${{ needs.build-extension.outputs.firefox }}
+
+  safari-store:
+    needs: build-extension
+    if: >-
+      !cancelled() && (inputs.safari_distribution == 'app-store-connect' ||
+      (needs.build-extension.result == 'success' && needs.build-extension.outputs.created == 'true' && vars.SAFARI_STORE_ENABLED == 'true'))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/safari-app-store.yml
+    with:
+      mode: ${{ github.event_name == 'workflow_dispatch' && 'export' || vars.SAFARI_STORE_MODE || 'upload' }}

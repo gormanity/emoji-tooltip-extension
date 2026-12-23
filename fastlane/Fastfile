@@ -1,0 +1,59 @@
+platform :mac do
+  lane :safari_store do
+    mode = ENV.fetch("SAFARI_MODE")
+    UI.user_error!("Expected upload or submit") unless %w[upload submit].include?(mode)
+    bundle = ENV.fetch("SAFARI_BUNDLE_ID")
+    version = ENV.fetch("SAFARI_VERSION")
+    number = ENV.fetch("SAFARI_BUILD_NUMBER")
+    package = ENV.fetch("SAFARI_PKG")
+    UI.user_error!("Missing signed installer") unless File.file?(package)
+    UI.user_error!("Tag mismatch") unless ENV.fetch("GITHUB_REF") == "refs/tags/v#{version}"
+
+    key = app_store_connect_api_key(
+      key_id: ENV.fetch("ASC_KEY_ID"), issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key_content: ENV.fetch("ASC_KEY_BASE64"), is_key_content_base64: true,
+      in_house: false
+    )
+    app = Spaceship::ConnectAPI::App.find(bundle)
+    UI.user_error!("No matching App Store Connect app") unless app && app.bundle_id == bundle
+    lookup = lambda do
+      builds = Spaceship::ConnectAPI::Build.all(
+        app_id: app.id, platform: "MAC_OS", version: version, build_number: number
+      )
+      UI.user_error!("Ambiguous App Store build") if builds.size > 1
+      builds.first
+    end
+    UI.user_error!("This build already exists. Check App Store Connect before retrying.") if lookup.call
+
+    options = {
+      api_key: key, platform: "osx", app_identifier: bundle, app_version: version,
+      force: true, run_precheck_before_submit: false
+    }
+    upload_to_app_store(options.merge(
+      pkg: package, skip_metadata: true, skip_screenshots: true,
+      skip_app_version_update: true, submit_for_review: false
+    ))
+
+    build = nil
+    90.times do
+      build = lookup.call
+      break if build && build.processing_state != "PROCESSING"
+      sleep(20)
+    end
+    unless build && build.processing_state == "VALID" && build.app_version == version && build.version == number
+      UI.user_error!("Build #{version} (#{number}) failed processing or timed out. Check App Store Connect.")
+    end
+    UI.success("Verified #{bundle} #{version} (#{number})")
+    if mode == "submit"
+      root = File.join(ENV.fetch("GITHUB_WORKSPACE"), "fastlane", "releases", version)
+      metadata = File.join(root, "metadata")
+      screenshots = File.join(root, "screenshots")
+      upload_to_app_store(options.merge(
+        build_number: number, skip_binary_upload: true, submit_for_review: true,
+        metadata_path: metadata, skip_metadata: !File.directory?(metadata),
+        screenshots_path: screenshots, skip_screenshots: !File.directory?(screenshots),
+        overwrite_screenshots: false
+      ))
+    end
+  end
+end

@@ -1,0 +1,178 @@
+name: Safari App Store
+on:
+  workflow_call:
+    inputs:
+      mode:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: safari-app-store
+    concurrency: safari-app-store
+    env:
+      SAFARI_DISTRIBUTION: app-store-connect
+      SAFARI_MODE: ${{ inputs.mode }}
+      SAFARI_BUNDLE_ID: com.gormanity.emoji-revealer
+      SAFARI_APP_NAME: Emoji Revealer
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      SAFARI_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Check release target
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "SAFARI_VERSION=$version" >> "$GITHUB_ENV"
+          case "$SAFARI_MODE" in
+            export) ;;
+            upload|submit)
+              [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag must match package.json" >&2; exit 1; }
+              [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid version" >&2; exit 1; }
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Exercise upload and review decisions offline
+        run: ruby scripts/test_safari.rb
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Set temporary paths
+        run: |
+          echo "SAFARI_OUTPUT_DIR=$RUNNER_TEMP/safari-build" >> "$GITHUB_ENV"
+          echo "SIGNING_DIR=$RUNNER_TEMP/safari-signing" >> "$GITHUB_ENV"
+
+      - name: Import Apple signing credentials
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APP_PROFILE_BASE64: ${{ secrets.APPLE_APP_PROFILE_BASE64 }}
+          EXTENSION_PROFILE_BASE64: ${{ secrets.APPLE_EXTENSION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${APPLE_TEAM_ID:?Configure APPLE_TEAM_ID in the signing environment}"
+          : "${CERTIFICATE_P12_BASE64:?Configure APPLE_CERTIFICATE_P12_BASE64}"
+          : "${CERTIFICATE_PASSWORD:?Configure APPLE_CERTIFICATE_PASSWORD}"
+          mkdir -p "$SIGNING_DIR" "$SAFARI_OUTPUT_DIR"
+          keychain="$SIGNING_DIR/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          echo "::add-mask::$password"
+          printf '%s' "$CERTIFICATE_P12_BASE64" | base64 --decode > "$SIGNING_DIR/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$SIGNING_DIR/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign -T /usr/bin/productsign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain"
+          rm "$SIGNING_DIR/certificate.p12"
+          : "${APP_PROFILE_BASE64:?Configure APPLE_APP_PROFILE_BASE64}"
+          : "${EXTENSION_PROFILE_BASE64:?Configure APPLE_EXTENSION_PROFILE_BASE64}"
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          for kind in APP EXTENSION; do
+            variable="${kind}_PROFILE_BASE64"
+            printf '%s' "${!variable}" | base64 --decode > "$SIGNING_DIR/$kind.provisionprofile"
+            security cms -D -i "$SIGNING_DIR/$kind.provisionprofile" > "$SIGNING_DIR/$kind.plist"
+            uuid=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$SIGNING_DIR/$kind.plist")
+            cp "$SIGNING_DIR/$kind.provisionprofile" "$profile_dir/$uuid.provisionprofile"
+            echo "$profile_dir/$uuid.provisionprofile" >> "$SIGNING_DIR/installed-profiles"
+            echo "SAFARI_${kind}_PROFILE=$uuid" >> "$GITHUB_ENV"
+          done
+          echo 'SAFARI_SIGNING_IDENTITY=Apple Distribution' >> "$GITHUB_ENV"
+      - name: Archive and verify signed Safari app
+        run: |
+          bash scripts/build-safari.sh
+          app="$SAFARI_OUTPUT_DIR/$SAFARI_APP_NAME.xcarchive/Products/Applications/$SAFARI_APP_NAME.app"
+          codesign --verify --deep --strict "$app"
+          for suffix in "" ".Extension"; do
+            bundle="$app"
+            if [[ -n "$suffix" ]]; then bundle="$app/Contents/PlugIns/$SAFARI_APP_NAME Extension.appex"; fi
+            plist="$bundle/Contents/Info.plist"
+            [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "$SAFARI_BUNDLE_ID$suffix" ]] || { echo "Unexpected signed bundle" >&2; exit 1; }
+            [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$SAFARI_BUILD_NUMBER" ]] || { echo "Unexpected signed bundle" >&2; exit 1; }
+            [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$SAFARI_VERSION" ]] || { echo "Unexpected signed bundle" >&2; exit 1; }
+            signature=$(codesign -dv --verbose=4 "$bundle" 2>&1)
+            [[ "$signature" == *"TeamIdentifier=$APPLE_TEAM_ID"* && "$signature" == *"Authority=Apple Distribution:"* ]] || { echo "Unexpected signed bundle" >&2; exit 1; }
+          done
+
+      - name: Export signed App Store package
+        run: |
+          python3 - <<'PYTHON'
+          import os, plistlib
+          options = {
+              "method": "app-store-connect", "destination": "export",
+              "signingStyle": "manual", "teamID": os.environ["APPLE_TEAM_ID"],
+              "signingCertificate": "Apple Distribution",
+              "installerSigningCertificate": "Mac Installer Distribution",
+              "manageAppVersionAndBuildNumber": False,
+              "generateAppStoreInformation": True,
+              "provisioningProfiles": {
+                  "com.gormanity.emoji-revealer": os.environ["SAFARI_APP_PROFILE"],
+                  "com.gormanity.emoji-revealer.Extension": os.environ["SAFARI_EXTENSION_PROFILE"],
+              },
+          }
+          with open(os.environ["SAFARI_OUTPUT_DIR"] + "/ExportOptions.plist", "wb") as output:
+              plistlib.dump(options, output)
+          PYTHON
+          xcodebuild -exportArchive \
+            -archivePath "$SAFARI_OUTPUT_DIR/$SAFARI_APP_NAME.xcarchive" \
+            -exportOptionsPlist "$SAFARI_OUTPUT_DIR/ExportOptions.plist" \
+            -exportPath "$SAFARI_OUTPUT_DIR/artifacts"
+          shopt -s nullglob
+          packages=("$SAFARI_OUTPUT_DIR/artifacts/"*.pkg)
+          [[ ${#packages[@]} -eq 1 ]] || { echo 'Expected one signed App Store package'; exit 1; }
+          pkgutil --check-signature "${packages[0]}"
+          echo "SAFARI_PKG=${packages[0]}" >> "$GITHUB_ENV"
+
+      - name: Save Safari package
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-${{ env.SAFARI_DISTRIBUTION }}-${{ github.run_number }}
+          path: ${{ env.SAFARI_OUTPUT_DIR }}/artifacts/
+          if-no-files-found: error
+
+      - name: Remove signing credentials
+        if: always()
+        run: |
+          [[ -n "${SIGNING_DIR:-}" ]] || exit 0
+          if [[ -f "$SIGNING_DIR/installed-profiles" ]]; then
+            while IFS= read -r profile; do rm -f "$profile"; done < "$SIGNING_DIR/installed-profiles"
+          fi
+          if [[ -f "$SIGNING_DIR/signing.keychain-db" ]]; then
+            security delete-keychain "$SIGNING_DIR/signing.keychain-db"
+          fi
+          rm -rf "$SIGNING_DIR"
+
+      - uses: ruby/setup-ruby@v1
+        if: inputs.mode != 'export'
+        with:
+          ruby-version: "3.3"
+      - name: Install Fastlane
+        if: inputs.mode != 'export'
+        run: gem install fastlane -v 2.243.0 --no-document
+      - name: Upload and verify the exact macOS build
+        if: inputs.mode != 'export'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+        run: fastlane mac safari_store
