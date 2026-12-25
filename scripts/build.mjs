@@ -174,14 +174,15 @@ async function generatePromoImages() {
 }
 
 async function copyEmojiData() {
-  const src = path.join(SRC_DIR, "emoji-data.json");
-  const dest = path.join(DIST_DIR, "emoji-data.json");
-  try {
-    await fs.copyFile(src, dest);
-    console.log("Copied emoji-data.json");
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-  }
+  const data = JSON.parse(await fs.readFile(path.join(SRC_DIR, "emoji-data.json"), "utf8"));
+  // The popup only needs these two values. The content script bundles the names.
+  await fs.writeFile(path.join(DIST_DIR, "emoji-data.json"), JSON.stringify({
+    version: data.version,
+    count: Object.keys(data.emojis).length,
+  }));
+  await fs.cp(path.join(SRC_DIR, "translations"), path.join(DIST_DIR, "translations"), {
+    recursive: true,
+  });
 }
 
 async function findTypeScriptFiles(dir, base = "") {

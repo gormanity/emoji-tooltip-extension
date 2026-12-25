@@ -1,9 +1,12 @@
 // Emoji Revealer - Content Script
 // Detects emojis on web pages and adds tooltips with their names
 
+import subdivisionFlags from "./subdivision-flags.json";
 import emojiDataFile from "./emoji-data.json";
 import { createRuntimeCoordinator } from "./runtime-coordinator";
 import {
+  TRANSLATE_MESSAGE,
+  type TranslationResult,
   DUPLICATE_STATUS_REQUEST_MESSAGE,
   RUNTIME_STATE_MESSAGE,
   isDuplicateStatusChangedMessage,
@@ -12,6 +15,7 @@ import {
 
 // Tooltip options interface (must match popup/popup.ts)
 interface TooltipOptions {
+  language: string;
   enabled: boolean;
   showEmoji: boolean;
   showName: boolean;
@@ -21,6 +25,7 @@ interface TooltipOptions {
 }
 
 const DEFAULT_OPTIONS: TooltipOptions = {
+  language: "",
   enabled: true,
   showEmoji: false,
   showName: true,
@@ -48,7 +53,7 @@ let duplicateStatusRequestId = 0;
 // - ZWJ sequences: multiple emojis joined with U+200D
 // - Regional indicators: flag sequences (two-letter country codes)
 // - Keycap sequences: #️⃣, 0️⃣-9️⃣, *️⃣
-// - Tag sequences: subdivision flags (England, Scotland, Wales)
+// - Tag sequences: subdivision and numeric region flags
 const EMOJI_REGEX =
   /(?:(?:\p{Regional_Indicator}){2}|[#*0-9]\uFE0F?\u20E3|(?:\p{Extended_Pictographic}|\p{Emoji_Presentation})(?:\uFE0F)?(?:\p{Emoji_Modifier})?(?:[\u{E0020}-\u{E007F}]+)?(?:\u200D(?:\p{Extended_Pictographic}|\p{Emoji_Presentation})(?:\uFE0F)?(?:\p{Emoji_Modifier})?(?:[\u{E0020}-\u{E007F}]+)?)*)/gu;
 
@@ -81,12 +86,17 @@ const emojiNames = (emojiDataFile as { version: string; emojis: Record<string, s
 
 // Build normalized lookup (strip FE0F) for emojis that may appear without variation selectors
 const normalizedEmojiNames: Record<string, string> = {};
-for (const [emoji, name] of Object.entries(emojiNames)) {
+for (const emoji in emojiNames) {
+  if (!emoji.includes("\uFE0F")) continue;
   const normalized = emoji.replace(/\uFE0F/g, "");
   if (!normalizedEmojiNames[normalized]) {
-    normalizedEmojiNames[normalized] = name;
+    normalizedEmojiNames[normalized] = emojiNames[emoji];
   }
 }
+
+// UTS #51 Annex C. Decode only complete flags with lowercase or numeric tags.
+const FLAG_TAGS = /^\u{1F3F4}([\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,6})\u{E007F}$/u;
+const flagNames: Record<string, string> = subdivisionFlags.names;
 
 // Data attribute to store the emoji character for reformatting
 const EMOJI_CHAR_ATTR = "data-emoji-char";
@@ -129,6 +139,73 @@ function formatTooltip(emoji: string, name: string): string {
   }
 
   return parts.join(" ") || name; // Fallback to name if nothing selected
+}
+
+// Batch only the unique names encountered in this frame. Keep the synchronous
+// English title available while the worker reads the selected offline pack.
+let language = "en";
+let translations = new Map<string, string>();
+let pending = new Map<string, Set<HTMLElement>>();
+
+function selectLanguage(): void {
+  language = currentOptions.language || chrome.i18n.getUILanguage();
+  translations = new Map();
+  pending = new Map();
+}
+
+function renderTooltip(element: HTMLElement, emoji: string, name: string): void {
+  const show = (value: string) => {
+    const text = formatTooltip(emoji, value);
+    if (element === floatingTooltip) {
+      element.textContent = text;
+    } else {
+      element.title = text;
+    }
+  };
+  if (language === "en" || language === "en-US" || !currentOptions.showName) {
+    show(name);
+    return;
+  }
+
+  let key = emoji.replace(/\uFE0F/g, "");
+  if (!currentOptions.showSkinTone) {
+    const base = key.replace(/\p{Emoji_Modifier}/gu, "");
+    if (emojiNames[base] || normalizedEmojiNames[base]) key = base;
+  }
+  if (key.startsWith("🏴") && !emojiNames[key]) key = flagCode(emoji) ?? key;
+  const cached = translations.get(key);
+  show(cached || name);
+  if (cached !== undefined) return;
+
+  if (!pending.size) queueMicrotask(flushTranslations);
+  if (!pending.has(key)) pending.set(key, new Set());
+  pending.get(key)!.add(element);
+}
+
+async function flushTranslations(): Promise<void> {
+  if (!pending.size || !runtimeActive) return;
+  const batch = pending;
+  pending = new Map();
+  const cache = translations;
+  const keys = [...batch.keys()];
+  let result: TranslationResult | null;
+  try {
+    result = await chrome.runtime.sendMessage({ type: TRANSLATE_MESSAGE, language, keys });
+  } catch (error) {
+    if (__DEV__ && hasExtensionContext()) console.warn("Emoji Revealer: translation unavailable", error);
+    return;
+  }
+  if (!result || translations !== cache || !runtimeActive || !currentOptions.enabled) return;
+  keys.forEach((key, i) => {
+    const value = result.names[i];
+    cache.set(key, flagNames[key] ? result.flag + (value || flagNames[key]) : value || "");
+    for (const element of batch.get(key)!) {
+      if (!element.isConnected) continue;
+      const emoji = element === floatingTooltip ? floatingEmoji : element.getAttribute(EMOJI_CHAR_ATTR);
+      const name = emoji && getEmojiName(emoji);
+      if (emoji && name) renderTooltip(element, emoji, name);
+    }
+  });
 }
 
 /**
@@ -180,7 +257,7 @@ async function loadOptions(): Promise<TooltipOptions> {
  * Update all existing emoji tooltips with new formatting
  */
 function updateAllTooltips(): void {
-  const spans = document.querySelectorAll(
+  const spans = document.querySelectorAll<HTMLElement>(
     `[${PROCESSED_ATTR}="${RUNTIME_OWNER}"][${EMOJI_CHAR_ATTR}]`
   );
   for (const span of spans) {
@@ -188,7 +265,7 @@ function updateAllTooltips(): void {
     if (emoji) {
       const name = getEmojiName(emoji);
       if (name) {
-        span.setAttribute("title", formatTooltip(emoji, name));
+        renderTooltip(span, emoji, name);
       }
     }
   }
@@ -234,7 +311,7 @@ function processEmojiImg(img: HTMLImageElement): void {
 
   img.setAttribute(PROCESSED_ATTR, RUNTIME_OWNER);
   img.setAttribute(EMOJI_CHAR_ATTR, emoji);
-  img.setAttribute("title", formatTooltip(emoji, name));
+  renderTooltip(img, emoji, name);
 }
 
 /**
@@ -321,14 +398,29 @@ function isStandaloneEmojiComponent(emoji: string): boolean {
  */
 function getEmojiName(emoji: string): string | null {
   // Try exact match first
-  if (emojiNames[emoji]) {
+  if (typeof emojiNames[emoji] === "string") {
     return emojiNames[emoji];
   }
 
   // Try normalized lookup (handles FE0F anywhere in the sequence)
   const normalized = emoji.replace(/\uFE0F/g, "");
-  if (normalizedEmojiNames[normalized]) {
+  if (normalized !== emoji && typeof emojiNames[normalized] === "string") {
+    return emojiNames[normalized];
+  }
+  if (typeof normalizedEmojiNames[normalized] === "string") {
     return normalizedEmojiNames[normalized];
+  }
+
+  const code = flagCode(emoji);
+  return code && flagNames[code] ? `flag: ${flagNames[code]}` : null;
+}
+
+function flagCode(emoji: string): string | null {
+  const tags = FLAG_TAGS.exec(emoji);
+  if (tags) {
+    return [...tags[1]]
+      .map(tag => String.fromCharCode(tag.codePointAt(0)! - 0xe0000))
+      .join("");
   }
 
   return null;
@@ -388,7 +480,7 @@ function processTextNode(textNode: Text): void {
     span.setAttribute(PROCESSED_ATTR, RUNTIME_OWNER);
     span.setAttribute(EMOJI_CHAR_ATTR, emoji);
     const name = getEmojiName(emoji)!;
-    span.setAttribute("title", formatTooltip(emoji, name));
+    renderTooltip(span, emoji, name);
     span.textContent = emoji;
     fragment.appendChild(span);
 
@@ -447,6 +539,7 @@ const EDITABLE_SELECTOR =
   "[contenteditable]:not([contenteditable='false']), [role='textbox'], [role='searchbox']";
 
 // Floating tooltip element for use in editable areas (never modifies the DOM of the page)
+let floatingEmoji = "";
 let floatingTooltip: HTMLDivElement | null = null;
 
 function getFloatingTooltip(): HTMLDivElement {
@@ -472,9 +565,10 @@ function getFloatingTooltip(): HTMLDivElement {
   return floatingTooltip;
 }
 
-function showFloatingTooltip(text: string, x: number, y: number): void {
+function showFloatingTooltip(emoji: string, name: string, x: number, y: number): void {
   const tooltip = getFloatingTooltip();
-  tooltip.textContent = text;
+  floatingEmoji = emoji;
+  renderTooltip(tooltip, emoji, name);
   tooltip.style.display = "block";
   tooltip.style.left = x + 14 + "px";
   tooltip.style.top = y + 18 + "px";
@@ -593,7 +687,7 @@ function setupEditableTooltips(): Cleanup {
           `Emoji Revealer: Showing floating tooltip for ${emoji} (${name})`
         );
       }
-      showFloatingTooltip(formatTooltip(emoji, name), clientX, clientY);
+      showFloatingTooltip(emoji, name, clientX, clientY);
     });
   };
 
@@ -703,20 +797,28 @@ function setupStorageListener(): Cleanup {
     ): void => {
       if (areaName !== "sync") return;
 
+      let optionsChanged = false;
+      if (changes.language && changes.language.newValue !== currentOptions.language) {
+        currentOptions.language = changes.language.newValue ?? DEFAULT_OPTIONS.language;
+        selectLanguage();
+        hideFloatingTooltip();
+        optionsChanged = true;
+      }
+
       // Handle enabled toggle
       if (changes.enabled !== undefined) {
-        currentOptions.enabled = changes.enabled.newValue;
+        currentOptions.enabled = changes.enabled.newValue ?? DEFAULT_OPTIONS.enabled;
         if (currentOptions.enabled) {
           // Re-process document when enabled
           processDocument();
         } else {
-          // Remove tooltips when disabled
+          // Release names and queued elements while disabled.
+          translations.clear();
+          pending.clear();
           removeAllTooltips();
         }
-        return;
       }
 
-      let optionsChanged = false;
       if (changes.showEmoji !== undefined) {
         currentOptions.showEmoji = changes.showEmoji.newValue;
         optionsChanged = true;
@@ -808,6 +910,7 @@ async function startContentRuntime(): Promise<void> {
       return;
     }
 
+    selectLanguage();
     addRuntimeCleanup(setupStorageListener());
     startActiveRuntime();
   } catch {
@@ -819,6 +922,8 @@ function stopContentRuntime(): void {
   if (!runtimeActive) return;
   runtimeActive = false;
   runtimeStartId++;
+  pending.clear();
+  translations.clear();
 
   for (const cleanup of runtimeCleanups.splice(0).reverse()) {
     cleanup();

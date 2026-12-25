@@ -1,11 +1,17 @@
+import languageNames from "./language-names.json";
 // Popup script for Emoji Revealer options
 
+import labels from "./labels.json";
+import languageIndex from "../translations/index.json";
 import {
+  TRANSLATE_MESSAGE,
+  type TranslationResult,
   DUPLICATE_STATUS_CHANGED_MESSAGE,
   DUPLICATE_STATUS_REQUEST_MESSAGE,
 } from "../runtime-messages";
 
 interface TooltipOptions {
+  language: string;
   enabled: boolean;
   showEmoji: boolean;
   showName: boolean;
@@ -15,6 +21,7 @@ interface TooltipOptions {
 }
 
 const DEFAULT_OPTIONS: TooltipOptions = {
+  language: "",
   enabled: true,
   showEmoji: false,
   showName: true,
@@ -84,11 +91,72 @@ function formatTooltip(
 /**
  * Update the preview display
  */
-function updatePreview(options: TooltipOptions): void {
+let previewId = 0;
+async function updatePreview(options: TooltipOptions): Promise<void> {
   const previewEl = document.getElementById("tooltipPreview");
-  if (previewEl) {
-    previewEl.textContent = formatTooltip(EXAMPLE_EMOJI, EXAMPLE_NAME, options);
+  if (!previewEl) return;
+  const id = ++previewId;
+  previewEl.textContent = formatTooltip(EXAMPLE_EMOJI, EXAMPLE_NAME, options);
+  const language = options.language || chrome.i18n.getUILanguage();
+  if (language === "en" || language === "en-US" || !options.showName) return;
+  try {
+    const keys = [options.showSkinTone ? EXAMPLE_EMOJI : "👋"];
+    const result: TranslationResult | null = await chrome.runtime.sendMessage({
+      type: TRANSLATE_MESSAGE, language, keys,
+    });
+    if (id !== previewId) return;
+    if (!result) showStatus(strings?.unavailable ?? "Translation unavailable");
+    else if (result.names[0]) {
+      previewEl.textContent = formatTooltip(EXAMPLE_EMOJI, result.names[0], options);
+    }
+  } catch {
+    if (id === previewId) showStatus(strings?.unavailable ?? "Translation unavailable");
   }
+}
+
+const ui = new Intl.Locale(chrome.i18n.getUILanguage().replaceAll("_", "-"));
+const uiTag = ui.language === "zh" && ui.maximize().script === "Hant" ? "zh-Hant" : ui.language;
+const strings = labels[uiTag as keyof typeof labels];
+
+function localizePopup(): void {
+  if (!strings) return;
+  document.documentElement.lang = uiTag;
+  document.documentElement.dir = uiTag === "ar" ? "rtl" : "ltr";
+  document.title = `Emoji Revealer · ${strings.subtitle}`;
+  for (const el of document.querySelectorAll<HTMLElement>("[data-label]")) {
+    el.textContent = strings[el.dataset.label as keyof typeof strings];
+  }
+}
+
+function localeFlag(tag: string): string {
+  const region = new Intl.Locale(tag).maximize().region;
+  if (region === "419") return "🌎";
+  if (!region || !/^[A-Z]{2}$/.test(region)) return "🌐";
+  const offset = 0x1f1e6 - "A".charCodeAt(0);
+  return String.fromCodePoint(offset + region.charCodeAt(0), offset + region.charCodeAt(1));
+}
+
+function populateLanguages(): void {
+  const select = document.getElementById("language") as HTMLSelectElement;
+  select.options[0].text += ` ${localeFlag(ui.baseName)}`;
+  const labels = new Intl.DisplayNames([ui.baseName], { type: "language", fallback: "none" });
+  const collator = new Intl.Collator(ui.baseName);
+  const choices = Object.entries(languageIndex.locales).map(([tag, count]) => {
+    const label = tag === "en-001" && ui.language === "en"
+      ? languageNames["en-001"]
+      : labels.of(tag) ?? languageNames[tag as keyof typeof languageNames];
+    // The count covers standard emoji. Subdivision names vary independently.
+    const partial = count < languageIndex.locales.en * 0.95;
+    const note = languageIndex.flagsOnly.includes(tag)
+      ? strings?.flagsOnly ?? "flags only"
+      : partial ? strings?.partial ?? "partial" : "";
+    return new Option(note ? `${label} (${note})` : label, tag);
+  });
+  choices.sort((a, b) => collator.compare(a.text, b.text));
+  for (const choice of choices) choice.text += ` ${localeFlag(choice.value)}`;
+  select.append(...choices);
+  const updateTitle = () => { select.title = select.selectedOptions[0]?.text ?? ""; };
+  select.addEventListener("change", updateTitle);
 }
 
 /**
@@ -131,6 +199,7 @@ function showStatus(message: string): void {
  */
 function getFormOptions(): TooltipOptions {
   return {
+    language: (document.getElementById("language") as HTMLSelectElement).value,
     enabled: (document.getElementById("enabled") as HTMLInputElement).checked,
     showEmoji: (document.getElementById("showEmoji") as HTMLInputElement)
       .checked,
@@ -150,6 +219,9 @@ function getFormOptions(): TooltipOptions {
  * Set form values from options
  */
 function setFormOptions(options: TooltipOptions): void {
+  const select = document.getElementById("language") as HTMLSelectElement;
+  select.value = options.language;
+  select.title = select.selectedOptions[0]?.text ?? "";
   (document.getElementById("enabled") as HTMLInputElement).checked =
     options.enabled;
   (document.getElementById("showEmoji") as HTMLInputElement).checked =
@@ -232,7 +304,7 @@ async function handleOptionChange(): Promise<void> {
 
   updatePreview(options);
   await saveOptions(options);
-  showStatus("Saved");
+  showStatus(strings?.saved ?? "Saved");
 }
 
 /**
@@ -242,7 +314,7 @@ async function handleEnabledChange(): Promise<void> {
   const options = getFormOptions();
   updateEnabledState(options.enabled);
   await saveOptions(options);
-  showStatus(options.enabled ? "Enabled" : "Disabled");
+  showStatus(options.enabled ? (strings?.enabled ?? "Enabled") : (strings?.disabled ?? "Disabled"));
 }
 
 /**
@@ -254,6 +326,9 @@ async function init(): Promise<void> {
   }
 
   updateDevBadge();
+
+  localizePopup();
+  populateLanguages();
 
   // Load saved options
   const options = await loadOptions();
@@ -269,12 +344,13 @@ async function init(): Promise<void> {
     const data = await res.json();
     const versionEl = document.getElementById("version");
     if (versionEl && data.version) {
-      const count = Object.keys(data.emojis).length;
-      versionEl.textContent = `Emoji ${data.version} · ${count.toLocaleString()} emojis`;
+      const count = data.count;
+      versionEl.textContent = `Emoji ${data.version} · ${count.toLocaleString()}${strings ? "" : " emojis"}`;
     }
   } catch { /* non-critical */ }
 
   // Add event listeners
+  document.getElementById("language")?.addEventListener("change", handleOptionChange);
   document
     .getElementById("enabled")
     ?.addEventListener("change", handleEnabledChange);

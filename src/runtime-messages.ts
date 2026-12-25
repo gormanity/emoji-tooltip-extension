@@ -1,3 +1,9 @@
+export const TRANSLATE_MESSAGE = "emoji-revealer:translate";
+export interface TranslationResult {
+  names: (string | null)[];
+  flag: string;
+}
+
 export const RUNTIME_STATE_MESSAGE = "emoji-revealer:runtime-state";
 export const DUPLICATE_STATUS_REQUEST_MESSAGE =
   "emoji-revealer:get-duplicate-status";

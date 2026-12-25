@@ -1,4 +1,7 @@
+import languageIndex from "./translations/index.json";
 import {
+  TRANSLATE_MESSAGE,
+  type TranslationResult,
   CHROMIUM_DEV_EXTENSION_ID,
   CHROMIUM_PROD_EXTENSION_IDS,
   DEV_BUILD_PING_INTERVAL_MS,
@@ -198,7 +201,59 @@ function sendDuplicateStatusResponse(
   });
 }
 
+// Resolve regional and script variants before falling back to the base language.
+function resolveLanguage(tag: string): string {
+  const locales: Record<string, number> = languageIndex.locales;
+  if (typeof locales[tag] === "number") return tag;
+  const locale = new Intl.Locale(tag.replaceAll("_", "-"));
+  const { language, region } = locale;
+  const script = locale.maximize().script;
+  const aliases: Record<string, string> = languageIndex.aliases;
+  for (const candidate of [
+    locale.baseName, `${language}-${script}-${region}`, `${language}-${script}`, language,
+  ]) {
+    if (typeof locales[candidate] === "number") return candidate;
+    if (typeof aliases[candidate] === "string") return aliases[candidate];
+  }
+  return "en";
+}
+
+async function readPack(file: string) {
+  const response = await fetch(chrome.runtime.getURL(`translations/${file}.json`));
+  if (!response.ok) throw new Error(`Cannot load language data for ${file}`);
+  return response.json();
+}
+
+let translationKeys: Promise<Map<string, number>> | undefined;
+let activePack: { language: string; data: Promise<TranslationResult> } | undefined;
+
+async function translate(language: string, keys: string[]): Promise<TranslationResult> {
+  const tag = resolveLanguage(language);
+  if (tag === "en") return { names: [], flag: "flag: " };
+  translationKeys ??= readPack("keys").then((keys: string[]) =>
+    new Map(keys.map((key, index) => [key, index]))
+  );
+  if (activePack?.language !== tag) {
+    activePack = { language: tag, data: readPack(tag) };
+  }
+  const [index, pack] = await Promise.all([translationKeys, activePack.data]);
+  return {
+    names: keys.map(key => pack.names[index.get(key) ?? -1] ?? null),
+    flag: pack.flag,
+  };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === TRANSLATE_MESSAGE) {
+    translate(message.language, message.keys).then(sendResponse, error => {
+      activePack = undefined;
+      translationKeys = undefined;
+      if (__DEV__) console.warn("Emoji Revealer: language lookup failed", error);
+      sendResponse(null);
+    });
+    return true;
+  }
+
   if (isDuplicateStatusRequestMessage(message)) {
     probeDevBuildPresence(() => {
       sendDuplicateStatusResponse(sendResponse);

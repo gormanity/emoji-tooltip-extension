@@ -46,7 +46,9 @@
 		E03000000000000000000001 /* runtime-coordinator.js in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000001 /* runtime-coordinator.js */; };
 		E04000000000000000000001 /* runtime-coordinator.js in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000001 /* runtime-coordinator.js */; };
 		E03000000000000000000002 /* runtime-messages.js in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000002 /* runtime-messages.js */; };
+		E03000000000000000000003 /* translations in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000003 /* translations */; };
 		E04000000000000000000002 /* runtime-messages.js in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000002 /* runtime-messages.js */; };
+		E04000000000000000000003 /* translations in Resources */ = {isa = PBXBuildFile; fileRef = E02000000000000000000003 /* translations */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -123,6 +125,7 @@
 		E01000000000000000000001 /* service-worker.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "service-worker.js"; path = "../../../dist/service-worker.js"; sourceTree = "<group>"; };
 		E02000000000000000000001 /* runtime-coordinator.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "runtime-coordinator.js"; path = "../../../dist/runtime-coordinator.js"; sourceTree = "<group>"; };
 		E02000000000000000000002 /* runtime-messages.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "runtime-messages.js"; path = "../../../dist/runtime-messages.js"; sourceTree = "<group>"; };
+		E02000000000000000000003 /* translations */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "translations"; path = "../../../dist/translations"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -261,6 +264,7 @@
 				F691A5C22F4B003F0052C186 /* content-script.js */,
 				E01000000000000000000001 /* service-worker.js */,
 				E02000000000000000000002 /* runtime-messages.js */,
+				E02000000000000000000003 /* translations */,
 				E02000000000000000000001 /* runtime-coordinator.js */,
 			);
 			name = Resources;
@@ -436,6 +440,7 @@
 				F691A5CE2F4B003F0052C186 /* content-script.js in Resources */,
 				E01000000000000000000002 /* service-worker.js in Resources */,
 				E03000000000000000000002 /* runtime-messages.js in Resources */,
+				E03000000000000000000003 /* translations in Resources */,
 				E03000000000000000000001 /* runtime-coordinator.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -452,6 +457,7 @@
 				F691A5C82F4B003F0052C186 /* content-script.js in Resources */,
 				E01000000000000000000003 /* service-worker.js in Resources */,
 				E04000000000000000000002 /* runtime-messages.js in Resources */,
+				E04000000000000000000003 /* translations in Resources */,
 				E04000000000000000000001 /* runtime-coordinator.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

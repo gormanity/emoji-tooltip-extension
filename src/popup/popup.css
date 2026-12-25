@@ -54,6 +54,8 @@ h1 {
 
 /* Toggle switch */
 .toggle {
+  direction: ltr;
+  flex-shrink: 0;
   position: relative;
   display: inline-block;
   width: 44px;
@@ -126,6 +128,20 @@ h1 {
   margin-bottom: 16px;
 }
 
+#language {
+  margin-top: -6px;
+  width: 100%;
+  max-width: 260px;
+  text-overflow: ellipsis;
+  padding: 6px;
+  padding-inline-end: 20px;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  font: inherit;
+  background: white;
+  color: inherit;
+}
+
 .option {
   display: flex;
   align-items: center;
@@ -144,7 +160,7 @@ h1 {
   height: 18px;
   border: 2px solid #ccc;
   border-radius: 4px;
-  margin-right: 10px;
+  margin-inline-end: 10px;
   display: flex;
   align-items: center;
   justify-content: center;

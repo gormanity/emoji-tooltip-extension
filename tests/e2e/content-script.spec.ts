@@ -1,3 +1,4 @@
+import flagsData from "../../src/subdivision-flags.json" with { type: "json" };
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import {
   closePage,
@@ -105,6 +106,10 @@ test("shows a floating tooltip for contenteditable emoji when enabled", async ()
   const tooltip = page!.locator('[data-emoji-revealer-floating="true"]');
   await expect(tooltip).toBeVisible();
   await expect(tooltip).toHaveText("grinning face");
+
+  await editableEmoji.evaluate((el, flag) => { el.textContent = flag; }, tagFlag("usco"));
+  await page!.mouse.move(box.x + 5, box.y + box.height / 2);
+  await expect(tooltip).toHaveText("flag: Colorado");
 });
 
 test("removes and restores text tooltips when the extension is toggled", async () => {
@@ -139,6 +144,90 @@ test("updates existing tooltip formatting when options change", async () => {
   ).toHaveAttribute("title", "👋🏽 waving hand (U+1F44B U+1F3FD)");
 });
 
+test("switches tooltip languages live, including preview, flags and skin tone", async () => {
+  await page!.goto(`${server.origin}/content-fixture.html`);
+  const worker = await getExtensionServiceWorker(context);
+  const popup = await context.newPage();
+  await popup.goto(new URL("popup/popup.html", worker.url()).href);
+  const select = popup.locator("#language");
+  await expect(select).toHaveValue("");
+  await expect(select.locator('[value="dsb"]')).toContainText("Lower Sorbian");
+  await expect(select.locator('[value="hsb"]')).toContainText("Upper Sorbian");
+  await expect(select.locator('[value="en-GB"]')).toContainText("🇬🇧");
+  await expect(select.locator('[value="en-001"]')).toContainText("🌐");
+  await expect(select.locator('[value="ja"]')).toContainText("🇯🇵");
+  await expect(select.locator('[value="ckb"]')).toContainText("Central Kurdish");
+  await expect(select.locator('[value="sa"]')).toContainText("flags only");
+  await expect(select.locator('[value="ceb"]')).toContainText("flags only");
+  await select.selectOption("es");
+  const face = page!.locator('#plain-text [data-emoji-char="😀"]');
+  const hand = page!.locator('#plain-text [data-emoji-char="👋🏽"]');
+  await expect(face).toHaveAttribute("title", "cara sonriendo");
+  await expect(page!.locator("#emoji-image")).toHaveAttribute("title", "cara sonriendo");
+  await expect(hand).toHaveAttribute("title", "mano saludando: tono de piel medio");
+  await expect(popup.locator("#tooltipPreview")).toHaveText("mano saludando: tono de piel medio");
+  await popup.locator('label:has(#showSkinTone)').click();
+  await expect(hand).toHaveAttribute("title", "mano saludando");
+  await expect(popup.locator("#tooltipPreview")).toHaveText("mano saludando");
+  await page!.locator("#dynamic-root").evaluate((el, flags) => el.append(flags),
+    [tagFlag("jp13"), tagFlag("usco")].join(" "));
+  const flags = page!.locator("#dynamic-root span");
+  await expect(flags.first()).toHaveAttribute("title", "Bandera: Tokio");
+  await expect(flags.last()).toHaveAttribute("title", "Bandera: Colorado");
+  await select.selectOption("ja");
+  await expect(flags.first()).toHaveAttribute("title", "旗: 東京都");
+  await page!.reload();
+  await expect(face).toHaveAttribute("title", "にっこり笑う");
+  await select.selectOption("en");
+  await expect(face).toHaveAttribute("title", "grinning face");
+  await closePage(popup);
+});
+
+test("batches unique names and loads only the chosen language once across pages", async () => {
+  const worker = await getExtensionServiceWorker(context);
+  await worker.evaluate(() => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      performance.mark(new URL(String(input)).pathname);
+      return originalFetch(input, init);
+    };
+    chrome.runtime.onMessage.addListener(message => {
+      if (message.type === "emoji-revealer:translate") {
+        performance.mark(JSON.stringify(message.keys));
+      }
+    });
+  });
+  const packs = () => worker.evaluate(() => performance.getEntriesByType("mark")
+    .map(entry => entry.name)
+    .filter(path => path.startsWith("/translations/")).sort());
+  await page!.goto(`${server.origin}/content-fixture.html`);
+  const face = page!.locator('#plain-text [data-emoji-char="😀"]');
+  await expect(face).toHaveAttribute("title", "grinning face");
+  expect(await packs()).toEqual([]);
+  await worker.evaluate(() => chrome.storage.sync.set({ language: "de" }));
+  await expect(face).toHaveAttribute("title", "grinsendes Gesicht");
+  await page!.locator("#dynamic-root").evaluate(el => el.append("😀".repeat(100)));
+  await expect(page!.locator("#dynamic-root span").last()).toHaveAttribute("title", "grinsendes Gesicht");
+  const batches = await worker.evaluate(() => performance.getEntriesByType("mark")
+    .filter(entry => entry.name.startsWith("[")).map(entry => JSON.parse(entry.name)));
+  expect(batches).toEqual([["😀", "👋🏽"]]);
+  await page!.reload();
+  await expect(face).toHaveAttribute("title", "grinsendes Gesicht");
+  expect(await packs()).toEqual(["/translations/de.json", "/translations/keys.json"]);
+});
+
+test("matches regional locales and falls back to English for missing translations", async () => {
+  const worker = await getExtensionServiceWorker(context);
+  await worker.evaluate(() => chrome.storage.sync.set({ language: "zh-TW" }));
+  await page!.goto(`${server.origin}/content-fixture.html`);
+  const face = page!.locator('#plain-text [data-emoji-char="😀"]');
+  await expect(face).toHaveAttribute("title", "笑臉");
+  await worker.evaluate(() => chrome.storage.sync.set({ language: "mni" }));
+  await expect(face).toHaveAttribute("title", "grinning face");
+  await worker.evaluate(() => chrome.storage.sync.set({ language: "es-AR" }));
+  await expect(face).toHaveAttribute("title", "cara sonriendo");
+});
+
 test("production build works on the target page by itself", async () => {
   await page!.goto(`${server.origin}/content-fixture.html`);
 
@@ -162,7 +251,45 @@ test("dev build wins on the target page when prod and dev are installed", async 
   await expect(page.locator('[data-emoji-revealer="prod"]')).toHaveCount(0);
 });
 
-test("dev build ignores standalone emoji components without warnings", async () => {
+function tagFlag(code: string): string {
+  const tags = [...code].map(char => 0xe0000 + char.charCodeAt(0));
+  return String.fromCodePoint(0x1f3f4, ...tags, 0xe007f);
+}
+
+test("names every valid flag tag sequence in text and supports image alt text", async () => {
+  await page!.goto(`${server.origin}/content-fixture.html`);
+  const codes = Object.keys(flagsData.names);
+  expect(codes).toHaveLength(5684);
+  const text = codes.map(tagFlag).join(" ");
+  const root = page!.locator("#dynamic-root");
+  await root.evaluate((el, { text, alt }) => {
+    const image = document.createElement("img");
+    image.alt = alt;
+    el.replaceChildren(text, image);
+  }, { text, alt: tagFlag("caon") });
+
+  await expect(root.locator("img")).toHaveAttribute("title", "flag: Ontario");
+  const titles = await root.locator("span").evaluateAll(nodes => nodes.map(node => node.title));
+  expect(titles).toEqual(Object.values(flagsData.names).map(name => `flag: ${name}`));
+  expect(await root.textContent()).toBe(text);
+});
+
+test("leaves invalid flag tags alone and preserves the plain black flag", async () => {
+  await page!.goto(`${server.origin}/content-fixture.html`);
+  const text = [
+    tagFlag("us"),
+    tagFlag("ushuh"),
+    tagFlag("uszzzz"),
+    tagFlag("usco").slice(0, -2),
+    "🏴",
+  ].join(" ");
+  const root = page!.locator("#dynamic-root");
+  await root.evaluate((el, value) => el.append(value), text);
+  await expect(root.locator("[data-emoji-char]")).toHaveAttribute("title", "black flag");
+  await expect(root).toContainText(text);
+});
+
+test("dev build names subdivision flags and ignores standalone components without warnings", async () => {
   await context.close();
   const loaded = await launchExtensionContextWithMetadata("prod-and-dev");
   context = loaded.context;
@@ -176,6 +303,19 @@ test("dev build ignores standalone emoji components without warnings", async () 
 
   await page.goto(`${server.origin}/content-fixture.html`);
   await expect(page.locator("#emoji-components")).toContainText("Components");
+
+  const flags = {
+    usco: "Colorado", caon: "Ontario", brsp: "São Paulo", chzh: "Zürich",
+    jp13: "Tokyo", zaec: "Eastern Cape", aunsw: "New South Wales",
+    cn11: "Beijing", "001": "world", gbeng: "England",
+  };
+  const text = Object.keys(flags).map(tagFlag).join(" ");
+  await page.locator("#emoji-components").evaluate((el, value) => el.append(value), text);
+  const spans = page.locator("#emoji-components [data-emoji-char]");
+  await expect(spans).toHaveCount(Object.keys(flags).length);
+  expect(await spans.evaluateAll(nodes => nodes.map(node => node.getAttribute("title"))))
+    .toEqual(Object.values(flags).map(name => `flag: ${name}`));
+  await expect(page.locator("#emoji-components")).toContainText(text);
 
   expect(
     warnings.filter((message) =>
