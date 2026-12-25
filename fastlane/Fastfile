@@ -23,37 +23,89 @@ platform :mac do
       UI.user_error!("Ambiguous App Store build") if builds.size > 1
       builds.first
     end
-    UI.user_error!("This build already exists. Check App Store Connect before retrying.") if lookup.call
+    existing = lookup.call
+    if existing && ENV.fetch("GITHUB_RUN_ATTEMPT", "1").to_i <= 1
+      UI.user_error!("Build already exists outside a workflow retry. Check App Store Connect.")
+    end
 
     options = {
       api_key: key, platform: "osx", app_identifier: bundle, app_version: version,
       force: true, run_precheck_before_submit: false
     }
-    upload_to_app_store(options.merge(
-      pkg: package, skip_metadata: true, skip_screenshots: true,
-      skip_app_version_update: true, submit_for_review: false
-    ))
+    unless existing
+      upload_to_app_store(options.merge(
+        pkg: package, skip_metadata: true, skip_screenshots: true,
+        skip_app_version_update: true, submit_for_review: false
+      ))
+    end
 
     build = nil
     90.times do
-      build = lookup.call
+      build = existing || lookup.call
+      existing = nil
       break if build && build.processing_state != "PROCESSING"
       sleep(20)
     end
-    unless build && build.processing_state == "VALID" && build.app_version == version && build.version == number
+    unless build && build.id && build.processing_state == "VALID" &&
+           build.app_version == version && build.version == number
       UI.user_error!("Build #{version} (#{number}) failed processing or timed out. Check App Store Connect.")
     end
     UI.success("Verified #{bundle} #{version} (#{number})")
     if mode == "submit"
+      # Fastlane 2.243 treats WAITING_FOR_REVIEW as editable. Never let
+      # ensure_version! rename a pending version or replace its build.
+      platform = "MAC_OS"
+      versions = app.get_app_store_versions(filter: { platform: platform }, includes: nil)
+      target = versions.find { |v| v.version_string == version }
+      submitted = %w[WAITING_FOR_REVIEW IN_REVIEW PENDING_APPLE_RELEASE PENDING_DEVELOPER_RELEASE
+                     PROCESSING_FOR_DISTRIBUTION READY_FOR_DISTRIBUTION]
+      if target && submitted.include?(target.app_version_state) && target.get_build&.id == build.id
+        UI.success("Already submitted #{version} (#{number}): #{target.app_version_state}")
+        next
+      end
+
+      drafts = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY]
+      versions.each do |v|
+        state = v.app_version_state
+        next if v == target && drafts.include?(state)
+        next if v != target && %w[READY_FOR_DISTRIBUTION REPLACED_WITH_NEW_VERSION].include?(state)
+
+        UI.user_error!("Build #{version} (#{number}) is uploaded. macOS #{v.version_string} is #{state}. " \
+                       "Resolve it in App Store Connect, then rerun only this job. No review was canceled.")
+      end
+
+      unless target
+        Spaceship::ConnectAPI.post_app_store_version(
+          app_id: app.id, attributes: { versionString: version, platform: platform }
+        )
+      end
+      draft = app.get_edit_app_store_version(platform: platform)
+      unless draft && draft.version_string == version && drafts.include?(draft.app_version_state)
+        UI.user_error!("No matching editable macOS version for #{version}. Check App Store Connect before retrying.")
+      end
+
       root = File.join(ENV.fetch("GITHUB_WORKSPACE"), "fastlane", "releases", version)
       metadata = File.join(root, "metadata")
       screenshots = File.join(root, "screenshots")
       upload_to_app_store(options.merge(
-        build_number: number, skip_binary_upload: true, submit_for_review: true,
+        build_number: number, skip_binary_upload: true, skip_app_version_update: true,
+        submit_for_review: true,
         metadata_path: metadata, skip_metadata: !File.directory?(metadata),
         screenshots_path: screenshots, skip_screenshots: !File.directory?(screenshots),
         overwrite_screenshots: false
       ))
+
+      confirmed = 12.times.any? do
+        current = Spaceship::ConnectAPI::AppStoreVersion.get(app_store_version_id: draft.id)
+        if current && current.version_string == version &&
+           submitted.include?(current.app_version_state) && current.get_build&.id == build.id
+          UI.success("Confirmed #{version} (#{number}): #{current.app_version_state}")
+          next true
+        end
+        sleep(10)
+        false
+      end
+      UI.user_error!("Could not confirm the exact build in App Review. Inspect App Store Connect.") unless confirmed
     end
   end
 end

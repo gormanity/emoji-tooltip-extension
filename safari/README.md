@@ -84,9 +84,22 @@ Prepare any required fields directly in App Store Connect if omitted. See
 
 The build number comes from the Release workflow run number. Check that it
 exceeds previous uploads before enabling. Existing GitHub releases skip the job.
-If an upload succeeds but review fails, inspect the exact build in App Store
-Connect and finish there. The workflow refuses to reuse an existing build or
-select the latest build. Run `ruby scripts/test_safari.rb` for offline checks.
+
+Commit approved metadata, including release notes for updates, before tagging.
+The workflow reads only the tagged files.
+
+If an earlier macOS version is waiting for review, the new build can upload,
+but submission stops. The workflow never withdraws a review or renames a
+different draft. Wait for the previous version to be released or resolve the
+conflict in App Store Connect. Then use **Re-run jobs** on the failed Safari
+App Store job in the original Release run. Rerunning the entire workflow may
+skip store jobs because the GitHub release already exists.
+
+On a retry, the job can reuse the original run's exact version and build number.
+It checks Apple's build ID before reporting an existing review as successful.
+If an unrelated draft or partially completed submission remains, inspect it
+in App Store Connect before retrying. A new binary requires a new release.
+Run `ruby scripts/test_safari.rb` for offline checks.
 
 GitHub imports certificates into a temporary keychain on a hosted macOS runner.
 An `always()` cleanup step deletes the keychain, imported profiles, and temporary

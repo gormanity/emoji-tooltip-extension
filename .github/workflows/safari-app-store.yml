@@ -172,7 +172,7 @@ jobs:
       - name: Save Safari package
         uses: actions/upload-artifact@v4
         with:
-          name: safari-${{ env.SAFARI_DISTRIBUTION }}-${{ github.run_number }}
+          name: safari-${{ env.SAFARI_DISTRIBUTION }}-${{ github.run_number }}-${{ github.run_attempt }}
           path: ${{ env.SAFARI_OUTPUT_DIR }}/artifacts/
           if-no-files-found: error
 
