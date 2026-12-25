@@ -1,0 +1,12 @@
+Hover over an emoji in Safari on your Mac to see its name right where you’re reading.
+
+Emoji Revealer follows your browser language. Open the toolbar icon to choose another language and preview your settings. You can switch languages without reloading the page.
+
+• Look up emoji names in 146 languages, including regional variants. Coverage varies. Some languages have only flag names, and missing names appear in English.
+• Identify flags for countries, states, provinces and other regions. Even a plain black flag can reveal a place name if the page preserves the region code.
+• Show the emoji alongside its name, include skin tone or display the Unicode code points that make up a single emoji.
+• Turn on tooltips in supported text fields to check an emoji as you type.
+
+To get started, enable Emoji Revealer in Safari Settings under Extensions and allow access to the websites where you want to use it.
+
+The dictionaries work offline. Page text and emoji lookups stay on your Mac. No ads or analytics.

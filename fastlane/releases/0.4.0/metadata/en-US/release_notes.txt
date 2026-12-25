@@ -1,0 +1,1 @@
+Choose a tooltip language, identify state and provincial flags, and use localized settings. Missing names appear in English. No new permissions.

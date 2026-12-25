@@ -1,0 +1,19 @@
+* { box-sizing:border-box }
+body {
+  margin:0; width:1280px; height:800px; overflow:hidden; color:#201949;
+  background:radial-gradient(ellipse at 82% 65%,#b3a6ff 0%,transparent 54%),linear-gradient(122deg,#fff9fc,#e3dfff);
+  font-family:-apple-system,BlinkMacSystemFont,sans-serif;
+  display:grid; grid-template-columns:560px 1fr; align-items:center; padding:0 80px;
+}
+header { display:flex; align-items:center; gap:14px; font-weight:700; font-size:26px; letter-spacing:-1px }
+header img { width:54px }
+h1 { font-size:76px; line-height:1.03; letter-spacing:-4px; margin:48px 0 26px }
+p { margin:0; font-size:29px; line-height:1.4; letter-spacing:-.65px; max-width:500px }
+aside { justify-self:center; display:flex; flex-direction:column; align-items:center; gap:22px }
+.card, .popup { background:white; border-radius:24px; box-shadow:0 26px 60px #26166530,0 4px 9px #2913540c }
+.card { width:490px; padding:35px; display:flex; align-items:center; gap:24px }
+.card b { font-size:90px; font-weight:400; line-height:1.15 }
+.tip { display:inline-block; color:white; background:#333; padding:12px 18px; border-radius:10px; font-size:24px; line-height:1.25 }
+.popup { width:420px; display:block }
+.example { display:flex; align-items:center; gap:14px; margin-top:46px; font-size:62px }
+small { display:block; font-size:21px; color:#59498a; margin-bottom:10px; font-weight:600 }
